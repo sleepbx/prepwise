@@ -1,0 +1,92 @@
+# Cloudflare copies of PrepWise and TravelAI. The Vercel sites are separate and stay as they are.
+# Every change is built and tested. The copies go online only when the button is pressed.
+name: Cloudflare copies
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["cloudflare/**", ".github/workflows/cloudflare.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  WRANGLER: wrangler@4.177.0
+
+jobs:
+  # Builds the pages. This job runs the projects' libraries, so it never sees the Cloudflare key.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: sleepbx/travel-ai-agent, path: travel, persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Test
+        run: node --test cloudflare/test.mjs
+      - name: Build PrepWise
+        working-directory: frontend
+        run: npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund && npm run build
+      - name: Build TravelAI
+        working-directory: travel/frontend
+        env: { VITE_API_BASE_URL: /api }
+        run: npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund && npm run build
+      - name: Add the waking-up note
+        run: |
+          mkdir -p out && cp -r frontend/dist out/prepwise && cp -r travel/frontend/dist out/travelai
+          node cloudflare/prepare.mjs out/prepwise
+          node cloudflare/prepare.mjs out/travelai
+          ! grep -rlE '127\.0\.0\.1:8000' out/travelai
+      - name: Check both without publishing
+        run: |
+          npx --yes "$WRANGLER" deploy --dry-run --config cloudflare/prepwise.jsonc
+          npx --yes "$WRANGLER" deploy --dry-run --config cloudflare/travelai.jsonc
+      - uses: actions/upload-artifact@v4
+        with: { name: pages, path: out, retention-days: 7 }
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Are the two keys saved?
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Save CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID under Settings, Secrets and variables, Actions."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: pages, path: out }
+      - name: Put both online
+        run: |
+          for site in prepwise travelai; do
+            npx --yes "$WRANGLER" deploy --config "cloudflare/$site.jsonc" | tee "$site.log"
+          done
+      - name: Check both
+        run: |
+          for site in prepwise travelai; do
+            url=$(grep -oE "https://$site\.[a-z0-9-]+\.workers\.dev" "$site.log" | head -1)
+            [ -n "$url" ] || { echo "::error::No address for $site"; exit 1; }
+            for try in 1 2 3 4 5 6; do curl -fsS "$url/" -o page.html && break; sleep 10; done
+            grep -q '/wake.js' page.html
+            for try in $(seq 1 20); do
+              state=$(curl -fsS --max-time 30 "$url/_wake" || true)
+              echo "$site: $state"; [ "$state" = '{"awake":true}' ] && break; sleep 10
+            done
+            echo "- **$site**: $url, server says \`$state\`" >> "$GITHUB_STEP_SUMMARY"
+          done

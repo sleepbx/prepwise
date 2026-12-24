@@ -1,0 +1,18 @@
+{
+  "name": "prepwise",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../out/prepwise",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/_wake"]
+  },
+  "vars": { "BACKEND": "https://prepwise-7zvd.onrender.com", "HEALTH": "/api/problems", "STRIP_API": "no" },
+  // Every 10 minutes from 03:00 to 20:50 UTC, which is 8:30 AM to 2:20 AM in India.
+  // About 18 hours a day, or 560 of the 750 free Render hours in a 31-day month. The rest is for TravelAI.
+  "triggers": { "crons": ["*/10 3-20 * * *"] },
+  "observability": { "enabled": true }
+}

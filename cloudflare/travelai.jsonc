@@ -1,0 +1,16 @@
+{
+  "name": "travelai",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../out/travelai",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/_wake"]
+  },
+  // No timer: this server sleeps when unused, so that PrepWise can stay awake on the shared free hours.
+  "vars": { "BACKEND": "https://travelai-backend-xrr6.onrender.com", "HEALTH": "/health", "STRIP_API": "yes" },
+  "observability": { "enabled": true }
+}
