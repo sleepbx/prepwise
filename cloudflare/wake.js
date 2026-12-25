@@ -2,6 +2,10 @@
 (() => {
   const check = () => fetch('/_wake', { cache: 'no-store' }).then((r) => r.json()).then((j) => j.awake === true, () => false);
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  // Render can refuse to start a sleeping server for a caller that many sites share, as Cloudflare is.
+  // So the visitor's own browser asks the server too, the way the Vercel sites do.
+  const server = document.currentScript?.dataset.server;
+  const knock = () => server && fetch(server, { mode: 'no-cors', cache: 'no-store', credentials: 'omit' }).catch(() => {});
   let note = null, hidden = false;
 
   const show = () => {
@@ -27,9 +31,15 @@
     if (await Promise.race([first, wait(2500).then(() => null)])) return;
     if (await Promise.race([first, wait(0).then(() => null)])) return;
     show();
+    knock();
+    let knocked = Date.now();
     const until = Date.now() + 6 * 60_000;
     let up = await first;
-    while (!up && Date.now() < until) { await wait(5000); up = await check(); }
+    while (!up && Date.now() < until) {
+      await wait(5000);
+      if (Date.now() - knocked > 60_000) { knock(); knocked = Date.now(); }
+      up = await check();
+    }
     if (up && !hidden) { location.reload(); return; }
     if (!up && !hidden) {
       note.querySelector('strong').textContent = 'The server isn\u2019t answering';

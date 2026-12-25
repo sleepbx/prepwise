@@ -47,8 +47,8 @@ jobs:
       - name: Add the waking-up note
         run: |
           mkdir -p out && cp -r frontend/dist out/prepwise && cp -r travel/frontend/dist out/travelai
-          node cloudflare/prepare.mjs out/prepwise
-          node cloudflare/prepare.mjs out/travelai
+          node cloudflare/prepare.mjs out/prepwise https://prepwise-7zvd.onrender.com/api/problems
+          node cloudflare/prepare.mjs out/travelai https://travelai-backend-xrr6.onrender.com/health
           ! grep -rlE '127\.0\.0\.1:8000' out/travelai
       - name: Check both without publishing
         run: |
