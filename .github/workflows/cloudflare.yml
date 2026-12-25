@@ -4,6 +4,11 @@ name: Cloudflare copies
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Put the copies online (untick to only check them)
+        type: boolean
+        default: true
   push:
     paths: ["cloudflare/**", ".github/workflows/cloudflare.yml"]
 
@@ -20,6 +25,7 @@ env:
 jobs:
   # Builds the pages. This job runs the projects' libraries, so it never sees the Cloudflare key.
   build:
+    if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -52,7 +58,7 @@ jobs:
         with: { name: pages, path: out, retention-days: 7 }
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -75,18 +81,34 @@ jobs:
       - name: Put both online
         run: |
           for site in prepwise travelai; do
-            npx --yes "$WRANGLER" deploy --config "cloudflare/$site.jsonc" | tee "$site.log"
+            npx --yes "$WRANGLER" deploy --config "cloudflare/$site.jsonc"
           done
+
+  # Opens both copies the way a visitor would. It needs no key.
+  check:
+    if: always() && github.event_name == 'workflow_dispatch' && needs.publish.result != 'failure' && needs.build.result != 'failure'
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
       - name: Check both
         run: |
-          for site in prepwise travelai; do
-            url=$(grep -oE "https://$site\.[a-z0-9-]+\.workers\.dev" "$site.log" | head -1)
-            [ -n "$url" ] || { echo "::error::No address for $site"; exit 1; }
+          check() {
+            site=$1; server=$2; url="https://$site.sru109w.workers.dev"
             for try in 1 2 3 4 5 6; do curl -fsS "$url/" -o page.html && break; sleep 10; done
-            grep -q '/wake.js' page.html
-            for try in $(seq 1 20); do
-              state=$(curl -fsS --max-time 30 "$url/_wake" || true)
-              echo "$site: $state"; [ "$state" = '{"awake":true}' ] && break; sleep 10
+            grep -q '/wake.js' page.html || { echo "::error::$site does not open"; return 1; }
+            first=$(curl -fsS --max-time 30 "$url/_wake" || true); state=$first
+            for try in $(seq 1 18); do
+              echo "$site: $state"; [ "$state" = '{"awake":true}' ] && break
+              sleep 10; state=$(curl -fsS --max-time 30 "$url/_wake" || true)
             done
-            echo "- **$site**: $url, server says \`$state\`" >> "$GITHUB_STEP_SUMMARY"
-          done
+            echo "- **$site**: $url, server says \`$first\` at first and \`$state\` at the end" >> "$GITHUB_STEP_SUMMARY"
+            [ "$state" = '{"awake":true}' ] && return 0
+            echo "::warning::$site opens, but its server did not wake up"
+            curl -sS --max-time 90 -D - "$server" -o body.txt | grep -iE '^(HTTP|x-render|content-type|retry-after)' || true
+            head -c 300 body.txt || true; echo
+          }
+          failed=0
+          check prepwise https://prepwise-7zvd.onrender.com/api/problems || failed=1
+          check travelai https://travelai-backend-xrr6.onrender.com/health || failed=1
+          exit $failed
